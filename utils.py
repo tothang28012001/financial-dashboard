@@ -263,7 +263,7 @@ def get_batch_market_data(tickers: List[str]) -> pd.DataFrame:
     """
     try:
         # Download last 5 days to ensure we get a valid previous close even over weekends
-        data = yf.download(tickers, period="5d", progress=False, show_errors=False)
+        data = yf.download(tickers, period="5d", progress=False)
         
         # yfinance returns a MultiIndex if multiple tickers. 
         # Structure: data['Close']['AAPL']

@@ -62,9 +62,9 @@ with st.sidebar:
     ticker_input = ""
     if selected_option:
         # Extract "AAPL" from "AAPL - Apple Inc."
-        ticker_input = selected_option.split(" - ")[0]
+        ticker_input = selected_option.split(" - ")[0].strip().upper()
     elif manual_input:
-        ticker_input = manual_input
+        ticker_input = manual_input.strip().upper()
 
     # Quick Select Buttons (Updates the Manual Input)
     st.markdown("### Quick Select")
@@ -91,6 +91,13 @@ if ticker_input:
 
     if not data:
         st.error(f"❌ Stock '{ticker_symbol}' not found.")
+        st.info("💡 Try these tips:")
+        st.markdown("""
+        - Make sure the ticker is correct (e.g., TSLA, AAPL)
+        - Some stocks may have limited data
+        - Try using the S&P 500 dropdown for verified tickers
+        - Check if the market is open (data may be delayed)
+        """)
     else:
         # Title Row
         st.title(f"{data['long_name']} ({data['symbol']})")
@@ -107,6 +114,9 @@ if ticker_input:
             st.metric("Trailing P/E", pe_display)
         with m4:
             st.metric("Profit Margin", f"{data['profit_margins']:.2f}%")
+        
+        # Info about data caching
+        st.caption("💡 Data is cached for up to 1 hour to avoid rate limits. Refresh page for latest updates.")
 
         # Panel 2: Verdict
         st.markdown("---")
@@ -128,7 +138,7 @@ if ticker_input:
             fig.add_trace(go.Scatter(x=hist.index, y=hist['Close'], mode='lines', name='Price', line=dict(color='#00F0FF', width=2)))
             fig.add_trace(go.Scatter(x=hist.index, y=hist['SMA_50'], mode='lines', name='50-Day SMA', line=dict(color='#FFA500', width=2, dash='dash')))
             fig.update_layout(title="1 Year Price History", xaxis_title="Date", yaxis_title="Price", template="plotly_dark", height=500)
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")
 
         with tab_peers:
             with st.spinner("Fetching peer data..."):
@@ -139,7 +149,7 @@ if ticker_input:
                     peer_df
                 ], ignore_index=True)
                 fig_peers = px.bar(full_comparison, x="Ticker", y="Profit Margin (%)", color="Ticker", title="Profit Margin Comparison", template="plotly_dark", text_auto='.1f')
-                st.plotly_chart(fig_peers, use_container_width=True)
+                st.plotly_chart(fig_peers, width="stretch")
 
 else:
     # ==========================================
@@ -222,4 +232,4 @@ else:
             fig.update_layout(template="plotly_dark", xaxis_title="% Change", yaxis_title="")
             fig.update_traces(marker_color=sec_data['Color'], textposition='outside')
             
-            st.plotly_chart(fig, use_container_width=True)
+            st.plotly_chart(fig, width="stretch")

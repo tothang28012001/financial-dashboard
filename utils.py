@@ -1,13 +1,18 @@
-# utils.py - FIXED VERSION
+# utils.py - STREAMLIT CLOUD READY
 import yfinance as yf
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, Optional, Tuple, List
 import streamlit as st
+import logging
+
+# Set up logging for Streamlit Cloud
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # --- S&P 500 Components Loader ---
 
-@st.cache_data
+@st.cache_data(ttl=3600)  # Cache for 1 hour
 def get_sp500_components():
     """
     Scrapes Wikipedia for the S&P 500 list to power the autocomplete dropdown.
@@ -30,14 +35,14 @@ def get_sp500_components():
         # Create the combined label for the dropdown
         df['Label'] = df['Symbol'] + " - " + df['Security']
         
-        print(f"✅ Successfully loaded {len(df)} S&P 500 companies from Wikipedia")
+        logger.info(f"✅ Successfully loaded {len(df)} S&P 500 companies from Wikipedia")
         return df[['Symbol', 'Label']]
         
     except Exception as e:
-        print(f"⚠️ Wikipedia fetch failed: {e}")
-        print("📋 Using fallback list of top 50 S&P 500 stocks")
+        logger.warning(f"⚠️ Wikipedia fetch failed: {e}")
+        logger.info("📋 Using fallback list of top 100 S&P 500 stocks")
         
-        # Fallback: Top 50 S&P 500 stocks by market cap
+        # Fallback: Top 100 S&P 500 stocks by market cap
         fallback_stocks = {
             "AAPL": "Apple Inc.",
             "MSFT": "Microsoft Corporation",
@@ -158,39 +163,59 @@ def format_number(num: float) -> str:
     elif num >= 1_000_000: return f"{num / 1_000_000:.2f}M"
     return f"{num:.2f}"
 
+@st.cache_data(ttl=300)  # Cache for 5 minutes
 def get_stock_data(ticker_symbol: str) -> Optional[Dict[str, Any]]:
     """Fetches deep-dive data for a single ticker (Search Mode)."""
     try:
+        logger.info(f"Fetching data for {ticker_symbol}")
         ticker = yf.Ticker(ticker_symbol)
+        
+        # Fetch history first
         hist = ticker.history(period="1y")
         
-        if hist.empty: return None
+        if hist.empty:
+            logger.warning(f"No historical data for {ticker_symbol}")
+            return None
         
+        # Calculate SMA
         hist['SMA_50'] = hist['Close'].rolling(window=50).mean()
-        info = ticker.info
         
-        current_price = info.get('currentPrice', hist['Close'].iloc[-1])
-        previous_close = info.get('previousClose', hist['Close'].iloc[-2])
+        # Fetch info - this can sometimes fail
+        try:
+            info = ticker.info
+        except Exception as e:
+            logger.warning(f"Could not fetch full info for {ticker_symbol}: {e}")
+            # Use minimal info from history
+            info = {}
+        
+        # Get prices with fallbacks
+        current_price = info.get('currentPrice') or info.get('regularMarketPrice') or hist['Close'].iloc[-1]
+        previous_close = info.get('previousClose') or hist['Close'].iloc[-2] if len(hist) > 1 else current_price
         
         # Calculate daily change
         change_val = current_price - previous_close
-        change_pct = (change_val / previous_close) * 100
+        change_pct = (change_val / previous_close) * 100 if previous_close != 0 else 0
 
-        return {
+        result = {
             "symbol": ticker_symbol,
             "history": hist,
-            "current_price": current_price,
-            "change_val": change_val,
-            "change_pct": change_pct,
+            "current_price": float(current_price),
+            "change_val": float(change_val),
+            "change_pct": float(change_pct),
             "market_cap": info.get('marketCap', 0),
             "pe_ratio": info.get('trailingPE', None),
             "forward_pe": info.get('forwardPE', None),
-            "profit_margins": info.get('profitMargins', 0) * 100,
+            "profit_margins": (info.get('profitMargins', 0) or 0) * 100,
             "sector": info.get('sector', 'Unknown'),
             "long_name": info.get('longName', ticker_symbol)
         }
+        
+        logger.info(f"Successfully fetched data for {ticker_symbol}")
+        return result
+        
     except Exception as e:
-        print(f"Error fetching data for {ticker_symbol}: {e}")
+        logger.error(f"Error fetching data for {ticker_symbol}: {str(e)}")
+        st.error(f"Error: {str(e)}")
         return None
 
 def get_verdict(forward_pe: float, profit_margins: float) -> Tuple[str, str]:
@@ -199,6 +224,7 @@ def get_verdict(forward_pe: float, profit_margins: float) -> Tuple[str, str]:
     elif forward_pe > 30 or profit_margins < 0: return "🔴 Overvalued / Risky", "red"
     else: return "🟡 Neutral / Hold", "orange"
 
+@st.cache_data(ttl=300)
 def get_peers_data(sector: str, main_ticker: str) -> pd.DataFrame:
     sector_peers = {
         "Technology": ["MSFT", "GOOGL", "NVDA"],
@@ -222,11 +248,14 @@ def get_peers_data(sector: str, main_ticker: str) -> pd.DataFrame:
                 "Profit Margin (%)": (info.get('profitMargins', 0) or 0) * 100,
                 "P/E Ratio": info.get('trailingPE', 0)
             })
-        except Exception: continue
+        except Exception as e:
+            logger.warning(f"Could not fetch peer data for {peer}: {e}")
+            continue
     return pd.DataFrame(comparison_data)
 
 # --- New Batch Functions (For Home Page) ---
 
+@st.cache_data(ttl=300)
 def get_batch_market_data(tickers: List[str]) -> pd.DataFrame:
     """
     Fetches Price and % Change for a list of tickers efficiently.
@@ -234,7 +263,7 @@ def get_batch_market_data(tickers: List[str]) -> pd.DataFrame:
     """
     try:
         # Download last 5 days to ensure we get a valid previous close even over weekends
-        data = yf.download(tickers, period="5d", progress=False)
+        data = yf.download(tickers, period="5d", progress=False, show_errors=False)
         
         # yfinance returns a MultiIndex if multiple tickers. 
         # Structure: data['Close']['AAPL']
@@ -260,15 +289,16 @@ def get_batch_market_data(tickers: List[str]) -> pd.DataFrame:
                 
                 results.append({
                     "Ticker": t,
-                    "Price": current,
-                    "Change": pct_change
+                    "Price": float(current),
+                    "Change": float(pct_change)
                 })
-            except KeyError:
+            except (KeyError, IndexError) as e:
+                logger.warning(f"Could not fetch data for {t}: {e}")
                 continue
                 
         return pd.DataFrame(results)
     except Exception as e:
-        print(f"Batch fetch error: {e}")
+        logger.error(f"Batch fetch error: {e}")
         return pd.DataFrame()
 
 def get_sector_names() -> Dict[str, str]:
